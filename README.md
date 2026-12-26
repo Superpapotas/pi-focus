@@ -25,13 +25,12 @@ Abre Pi-Bolt o ejecuta `/reload` en la sesión actual. Si ya tienes una copia ma
 
 ## Uso
 
-Escribe `/focus` para elegir una vista o usa `Ctrl+Alt+F` para cambiar de modo si tu terminal admite ese atajo.
+Escribe `/focus` o usa `Ctrl+Alt+F` para alternar entre las dos vistas. El cambio recarga las extensiones de Pi, así que espera a que termine la tarea actual. También puedes elegir una vista directamente:
 
 | Comando | Vista |
 | --- | --- |
 | `/focus focus` | Última línea no vacía de cada bloque de pensamiento visible y resumen de acciones. Es la vista inicial. |
-| `/focus minimal` | Oculta los bloques de pensamiento y las acciones correctas. Conserva los errores. |
-| `/focus full` | Muestra los detalles de las herramientas y el texto de pensamiento que Pi permita mostrar. |
+| `/focus og` | Vista original de Pi. Pi Focus no modifica el formato de los mensajes ni de las herramientas. |
 
 `Ctrl+O` expande o contrae las herramientas. `Ctrl+T` controla si Pi muestra los bloques de pensamiento.
 

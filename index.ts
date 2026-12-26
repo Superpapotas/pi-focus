@@ -3,8 +3,6 @@ import { basename, join } from 'node:path';
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Text, truncateToWidth } from '@earendil-works/pi-tui';
 
-const modes = ['focus', 'minimal', 'full'] as const;
-type Mode = typeof modes[number];
 const empty = { render: () => [], invalidate() {} };
 const clean = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim();
 function row(value: string) {
@@ -38,11 +36,36 @@ function summary(group: Group) {
 export default function focus(pi: ExtensionAPI) {
   pi.registerCapabilities?.({ messagesReadOnly: true });
   const config = join(getAgentDir(), 'pi-focus-mode');
-  let mode: Mode = 'focus';
+  let mode: 'focus' | 'og' = 'focus';
   try {
     const saved = readFileSync(config, 'utf8').trim();
-    mode = modes.find(m => m === saved) ?? mode;
+    if (saved === 'og' || saved === 'full') mode = 'og';
   } catch { /* First run. */ }
+
+  pi.registerCommand('focus', {
+    description: 'Alternar entre Focus y la vista original de Pi (OG)',
+    async handler(args, ctx) {
+      if (ctx.mode !== 'tui') return;
+      const target = args.trim().toLowerCase() || (mode === 'focus' ? 'og' : 'focus');
+      if (target !== 'focus' && target !== 'og') return ctx.ui.notify('/focus [focus|og]', 'warning');
+      if (target === mode) return ctx.ui.notify(`Vista: ${mode === 'og' ? 'OG' : 'Focus'}`);
+      if (!ctx.isIdle()) return ctx.ui.notify('Espera a que termine la tarea para cambiar de vista.', 'warning');
+      try { writeFileSync(config, target + '\n', { mode: 0o600 }); }
+      catch { return ctx.ui.notify('No se pudo guardar la vista.', 'error'); }
+      await ctx.reload();
+    },
+  });
+  pi.registerShortcut('ctrl+alt+f', {
+    description: 'Alternar Focus y OG',
+    handler(ctx) {
+      if (ctx.mode !== 'tui') return;
+      if (!ctx.isIdle()) return ctx.ui.notify('Espera a que termine la tarea para cambiar de vista.', 'warning');
+      pi.sendUserMessage('/focus', { expandPromptTemplates: true });
+    },
+  });
+
+  // OG must not register any renderers, including a custom tool shell.
+  if (mode === 'og') return;
   let interactive = false;
   const groups = new Map<string, Group>();
   function index(calls: Call[]) {
@@ -84,8 +107,7 @@ export default function focus(pi: ExtensionAPI) {
   });
 
   pi.registerMarkdownTransformer(md => {
-    if (!interactive || mode === 'full') return md;
-    if (mode === 'minimal') return '';
+    if (!interactive) return md;
     const last = md.trimEnd().split('\n').pop()?.trim();
     return last ? `◇ ${last}` : '';
   }, { messageTypes: ['assistant-thinking'] });
@@ -95,13 +117,13 @@ export default function focus(pi: ExtensionAPI) {
     return {
       renderShell: 'self',
       renderCall(args, theme, c) {
-        if (!interactive || mode === 'full' || c.expanded) {
+        if (!interactive || c.expanded) {
           return base?.renderCall?.(args, theme, { ...c, lastComponent: undefined }) ?? new Text(theme.fg('toolTitle', name) + ' ' + JSON.stringify(args), 0, 0);
         }
         const group = groups.get(c.toolCallId);
         const last = group?.calls.at(-1)?.id === c.toolCallId;
         const lines: string[] = [];
-        if (mode === 'focus' && group && last) {
+        if (group && last) {
           if (group.finished.size === group.calls.length) {
             const label = summary(group);
             if (label) lines.push(theme.fg('dim', ` ✓ ${label}`));
@@ -116,47 +138,18 @@ export default function focus(pi: ExtensionAPI) {
         return { render: width => lines.map(line => truncateToWidth(line, width)), invalidate() {} };
       },
       renderResult(result, options, theme, c) {
-        if (!interactive || mode === 'full' || c.expanded) {
+        if (!interactive || c.expanded) {
           return base?.renderResult?.(result, options, theme, { ...c, lastComponent: undefined }) ?? new Text(result.content.filter(b => b.type === 'text').map(b => b.text).join('\n'), 0, 0);
         }
         if (c.isError) {
           const text = result.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
           return new Text(theme.fg('error', text.trim() || 'Error'), 1, 0);
         }
-        if (mode === 'minimal' || options.isPartial) return empty;
+        if (options.isPartial) return empty;
         if (!groups.has(c.toolCallId)) return row(theme.fg('dim', ` ✓ ${clean(name)}`));
         return empty;
       },
     };
   });
 
-  function change(ctx: ExtensionContext, target: Mode) {
-    try { writeFileSync(config, target + '\n', { mode: 0o600 }); }
-    catch { ctx.ui.notify('No se pudo guardar la vista.', 'warning'); }
-    mode = target;
-    // Invalidate Markdown too: toggling tool expansion alone leaves old thinking on screen.
-    if (ctx.ui.getToolsExpanded()) ctx.ui.setToolsExpanded(false);
-    ctx.ui.setWidget('pi-focus-refresh', tui => {
-      tui.invalidate();
-      tui.requestRender();
-      return empty;
-    });
-    ctx.ui.setWidget('pi-focus-refresh', undefined);
-    ctx.ui.notify(`Pi Focus · ${mode}`);
-  }
-  pi.registerCommand('focus', {
-    description: 'Vista de conversación: focus | minimal | full',
-    async handler(args, ctx) {
-      if (!interactive) return;
-      const choice = args.trim() || await ctx.ui.select('Pi Focus', [...modes]);
-      if (!choice) return;
-      const target = modes.find(m => m === choice);
-      if (target) change(ctx, target);
-      else ctx.ui.notify('/focus focus | minimal | full', 'warning');
-    },
-  });
-  pi.registerShortcut('ctrl+alt+f', {
-    description: 'Cambiar vista de Pi Focus',
-    handler(ctx) { if (interactive) change(ctx, modes[(modes.indexOf(mode) + 1) % modes.length]); },
-  });
 }
